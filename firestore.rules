@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email != null && request.auth.token.email == 'ahadgpt0.com@gmail.com') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function isValidUser(data) {
+        return data.keys().hasAll(['id', 'username', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+            data.keys().size() == 6 &&
+            data.id is string && data.id.size() <= 128 &&
+            data.username is string && data.username.size() <= 128 &&
+            data.photoURL is string && data.photoURL.size() <= 2048 &&
+            data.role is string && data.role in ['user', 'admin'] &&
+            data.createdAt is number &&
+            data.updatedAt is number;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() &&
+          isValidId(userId) && userId == request.auth.uid &&
+          isValidUser(incoming()) &&
+          (incoming().role == 'user' || (incoming().role == 'admin' && request.auth.token.email == 'ahadgpt0.com@gmail.com')) && 
+          incoming().createdAt == request.time.toMillis() &&
+          incoming().updatedAt == request.time.toMillis();
+      allow update: if isSignedIn() &&
+          isValidId(userId) && 
+          isValidUser(incoming()) &&
+          (
+            (
+                userId == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['username', 'photoURL', 'role', 'updatedAt']) &&
+                incoming().createdAt == existing().createdAt &&
+                incoming().id == existing().id &&
+                incoming().updatedAt == request.time.toMillis()
+            ) ||
+            (
+                isAdmin() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']) &&
+                incoming().createdAt == existing().createdAt &&
+                incoming().id == existing().id &&
+                incoming().username == existing().username &&
+                incoming().photoURL == existing().photoURL &&
+                incoming().updatedAt == request.time.toMillis()
+            )
+          );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    function isValidGlobalSettings(data) {
+       return data.keys().hasAll(['id', 'whatsappLink', 'videoUrl', 'updatedAt']) &&
+            data.keys().size() == 4 &&
+            data.id is string && data.id.size() <= 128 &&
+            data.whatsappLink is string && data.whatsappLink.size() <= 2048 &&
+            data.videoUrl is string && data.videoUrl.size() <= 2048 &&
+            data.updatedAt is number;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() &&
+          isValidId(settingId) &&
+          isValidGlobalSettings(incoming()) &&
+          incoming().updatedAt == request.time.toMillis();
+      allow update: if isAdmin() &&
+          isValidId(settingId) &&
+          isValidGlobalSettings(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['whatsappLink', 'videoUrl', 'updatedAt']) &&
+          incoming().updatedAt == request.time.toMillis();
+    }
+  }
+}

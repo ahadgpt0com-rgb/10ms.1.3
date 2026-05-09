@@ -1,0 +1,6 @@
+{
+  "name": "ai-studio-applet",
+  "version": "0.1.0",
+  "description": "Applet",
+  "requestFramePermissions": []
+}
